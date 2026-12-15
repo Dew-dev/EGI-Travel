@@ -1,6 +1,7 @@
 import { content, inquiryTypes } from './generated.mjs';
 
 const requestLimit = 48_000;
+const coverLimit = 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const headers = {
   'X-Content-Type-Options': 'nosniff',
@@ -23,9 +24,11 @@ function inquiryResult(request, payload, status) {
     <p><a class="text-link" href="/contact/#inquiry">Back to business inquiries</a></p></main></body></html>`, options);
 }
 
-async function readForm(request) {
-  const requestType = request.headers.get('Content-Type')?.split(';')[0];
-  if (!['application/json', 'application/x-www-form-urlencoded'].includes(requestType)) {
+async function readForm(request, allowUpload = false) {
+  const contentType = request.headers.get('Content-Type') ?? '';
+  const requestType = contentType.split(';')[0];
+  const multipart = allowUpload && requestType === 'multipart/form-data';
+  if (!multipart && !['application/json', 'application/x-www-form-urlencoded'].includes(requestType)) {
     return { status: 415, error: 'Please submit using the website form.' };
   }
 
@@ -33,12 +36,19 @@ async function readForm(request) {
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
-    if (size > requestLimit) return { status: 413, error: 'The form is too long. Please shorten your text.' };
+    if (size > (multipart ? coverLimit + 65_536 : requestLimit)) {
+      return { status: 413, error: multipart ? 'The upload is too large. Choose an image up to 1 MB.' : 'The form is too long. Please shorten your text.' };
+    }
     chunks.push(chunk);
   }
 
   try {
-    const body = await new Blob(chunks).text();
+    const blob = new Blob(chunks);
+    if (multipart) {
+      const form = await new Response(blob, { headers: { 'Content-Type': contentType } }).formData();
+      return { data: Object.fromEntries(form) };
+    }
+    const body = await blob.text();
     const data = requestType === 'application/json' ? JSON.parse(body) : Object.fromEntries(new URLSearchParams(body));
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid form');
     return { data };
@@ -107,6 +117,7 @@ async function submitInquiry(request, env) {
 const adminPath = '/admin/articles/';
 const articleFields = { title: 120, category: 60, summary: 280, body: 4000 };
 const articleUrl = (id) => `/articles/${id}/`;
+const coverUrl = (id) => `/articles/${id}/cover`;
 const escape = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
@@ -137,9 +148,20 @@ function adminForm(request, { values = {}, error = '', published = '', status = 
     ? `<p class="form-status" data-error role="alert">${escape(error)}</p>`
     : uuid.test(published) ? `<p class="form-status" role="status">Article published. <a href="${articleUrl(published)}">View article</a></p>` : '';
   const html = content.get(adminPath)[1]
-    .replace(/__ADMIN_(TITLE|CATEGORY|SUMMARY|BODY)__/g, (_, key) => escape(values[key.toLowerCase()] ?? ''))
+    .replace(/__ADMIN_(TITLE|CATEGORY|SUMMARY|BODY|COVERALT)__/g, (_, key) => escape(values[key === 'COVERALT' ? 'coverAlt' : key.toLowerCase()] ?? ''))
     .replace('<!-- article-admin-status -->', () => notification);
   return articleResponse(html, request.method, status, { 'X-Robots-Tag': 'noindex' });
+}
+
+function coverType(bytes) {
+  const startsWith = (signature) => signature.every((byte, index) => bytes[index] === byte);
+  if (bytes.length >= 33 && startsWith([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82])) return 'image/png';
+  if (bytes.length >= 8 && startsWith([255, 216, 255]) && bytes.at(-2) === 255 && bytes.at(-1) === 217) return 'image/jpeg';
+  if (bytes.length >= 20 && startsWith([82, 73, 70, 70]) && [87, 69, 66, 80].every((byte, index) => bytes[index + 8] === byte)) {
+    const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, true);
+    if (size + 8 === bytes.length) return 'image/webp';
+  }
+  return '';
 }
 
 async function articleAdmin(request, env, url) {
@@ -162,7 +184,7 @@ async function articleAdmin(request, env, url) {
   if (request.headers.get('Origin') !== url.origin) {
     return adminForm(request, { error: 'Publish from the article admin page.', status: 403 });
   }
-  const form = await readForm(request);
+  const form = await readForm(request, true);
   if (form.error) return adminForm(request, form);
 
   const values = Object.fromEntries(Object.keys(articleFields).map((field) => [
@@ -171,19 +193,36 @@ async function articleAdmin(request, env, url) {
   if (Object.entries(articleFields).some(([field, limit]) => !values[field] || values[field].length > limit)) {
     return adminForm(request, { values, error: 'Complete all four fields and check their length.', status: 422 });
   }
+  values.coverAlt = typeof form.data.coverAlt === 'string' ? form.data.coverAlt.trim() : '';
+  const cover = form.data.cover;
+  let bytes = null;
+  let type = null;
+  if (cover instanceof File && (cover.name || cover.size)) {
+    if (cover.size > coverLimit) return adminForm(request, { values, error: 'Choose an image up to 1 MB.', status: 413 });
+    bytes = new Uint8Array(await cover.arrayBuffer());
+    type = coverType(bytes);
+    if (!type) return adminForm(request, { values, error: 'Choose a valid JPG, PNG, or WebP image.', status: 422 });
+    if (!values.coverAlt || values.coverAlt.length > 160) {
+      return adminForm(request, { values, error: 'Add an image description of 1 to 160 characters.', status: 422 });
+    }
+  }
   const id = crypto.randomUUID();
   try {
-    await env.INQUIRIES.prepare('INSERT INTO articles (id, title, category, summary, body) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, values.title, values.category, values.summary, values.body).run();
+    await env.INQUIRIES.prepare('INSERT INTO articles (id, title, category, summary, body, cover_bytes, cover_type, cover_alt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, values.title, values.category, values.summary, values.body, bytes, type, bytes ? values.coverAlt : null).run();
   } catch {
     return adminForm(request, { values, error: 'The article could not be published. Try again.', status: 503 });
   }
   return new Response(null, { status: 303, headers: { ...headers, 'Cache-Control': 'no-store', Location: `${adminPath}?published=${id}` } });
 }
 
+function coverMarkup(id, alt) {
+  return `<img src="${coverUrl(id)}" alt="${escape(alt)}" loading="lazy" decoding="async">`;
+}
+
 async function publishedArticles(request, env) {
-  const { results } = await env.INQUIRIES.prepare('SELECT id, title, category, summary FROM articles ORDER BY created_at DESC, id DESC').bind().all();
-  const cards = results.map((article) => `<article class="hotel-card"><div class="card-copy">
+  const { results } = await env.INQUIRIES.prepare('SELECT id, title, category, summary, cover_alt FROM articles ORDER BY created_at DESC, id DESC').bind().all();
+  const cards = results.map((article) => `<article class="hotel-card">${article.cover_alt ? `<a class="card-photo" href="${articleUrl(article.id)}">${coverMarkup(article.id, article.cover_alt)}</a>` : ''}<div class="card-copy">
     <p class="card-meta">${escape(article.category)}</p><h3><a href="${articleUrl(article.id)}">${escape(article.title)}</a></h3>
     <p>${escape(article.summary)}</p><a class="text-link" href="${articleUrl(article.id)}">Read article</a>
     </div></article>`).join('');
@@ -191,12 +230,21 @@ async function publishedArticles(request, env) {
 }
 
 async function publishedArticle(request, env, id) {
-  const article = await env.INQUIRIES.prepare('SELECT title, category, summary, body FROM articles WHERE id = ?').bind(id).first();
+  const article = await env.INQUIRIES.prepare('SELECT title, category, summary, body, cover_alt FROM articles WHERE id = ?').bind(id).first();
   if (!article) return serve(content.get('/404/'), request.method, 404);
   const fields = { ID: id, TITLE: escape(article.title), CATEGORY: escape(article.category), SUMMARY: escape(article.summary),
+    COVER: article.cover_alt ? `<figure class="article-cover">${coverMarkup(id, article.cover_alt)}</figure>` : '',
     BODY: article.body.split(/\r?\n\s*\r?\n/).map((paragraph) => `<p class="published-paragraph">${escape(paragraph)}</p>`).join('') };
-  const html = publishedArticleTemplate.replace(/__ARTICLE_(ID|TITLE|CATEGORY|SUMMARY|BODY)__/g, (_, field) => fields[field]);
+  const html = publishedArticleTemplate.replace(/__ARTICLE_(ID|TITLE|CATEGORY|SUMMARY|COVER|BODY)__/g, (_, field) => fields[field]);
   return articleResponse(html, request.method);
+}
+
+async function articleCover(request, env, id) {
+  const cover = await env.INQUIRIES.prepare('SELECT cover_bytes, cover_type FROM articles WHERE id = ?').bind(id).first();
+  if (!cover?.cover_bytes) return serve(content.get('/404/'), request.method, 404);
+  return new Response(request.method === 'HEAD' ? null : Uint8Array.from(cover.cover_bytes), {
+    headers: { ...headers, 'Content-Type': cover.cover_type, 'Cache-Control': 'public, max-age=86400' },
+  });
 }
 
 function serve(entry, method, status = 200) {
@@ -221,6 +269,8 @@ export default {
       return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
     }
     if (url.pathname === '/articles/') return publishedArticles(request, env);
+    const coverId = /^\/articles\/([^/]+)\/cover$/.exec(url.pathname)?.[1];
+    if (uuid.test(coverId ?? '')) return articleCover(request, env, coverId);
     const articleId = /^\/articles\/([^/]+)\/$/.exec(url.pathname)?.[1];
     if (uuid.test(articleId ?? '')) return publishedArticle(request, env, articleId);
     if (content.has(url.pathname)) return serve(content.get(url.pathname), request.method);

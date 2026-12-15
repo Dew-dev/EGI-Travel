@@ -351,12 +351,17 @@ function articleAdmin() {
   return `${intro('Article administration', 'Add an article', 'Published articles appear immediately in the travel journal.')}
     <section class="section wrap">
       <!-- article-admin-status -->
-      <form class="inquiry-form article-content" action="/admin/articles/" method="post">
+      <form class="inquiry-form article-content" action="/admin/articles/" method="post" enctype="multipart/form-data">
         <div class="form-grid">
           <label class="full">Title <input name="title" maxlength="120" value="__ADMIN_TITLE__" required></label>
           <label class="full">Category <input name="category" maxlength="60" placeholder="Travel tips" value="__ADMIN_CATEGORY__" required></label>
           <label class="full">Short summary <textarea name="summary" maxlength="280" rows="3" required>__ADMIN_SUMMARY__</textarea></label>
           <label class="full">Article body <textarea name="body" maxlength="4000" rows="12" placeholder="Leave a blank line between paragraphs." required>__ADMIN_BODY__</textarea></label>
+          <label class="full">Cover image (optional)
+            <input type="file" name="cover" accept="image/jpeg,image/png,image/webp" aria-describedby="cover-help">
+            <span id="cover-help" class="form-note">JPG, PNG, or WebP. Maximum 1 MB. If publication fails, select the file again.</span>
+          </label>
+          <label class="full">Image description <input name="coverAlt" maxlength="160" placeholder="Required if a cover image is attached" value="__ADMIN_COVERALT__"></label>
         </div>
         <button class="button button-ink" type="submit">Publish article</button>
       </form>
@@ -366,7 +371,7 @@ function articleAdmin() {
 export function articleTemplate() {
   return page({ path: '/articles/__ARTICLE_ID__/', title: '__ARTICLE_TITLE__', description: '__ARTICLE_SUMMARY__',
     body: `${intro('__ARTICLE_CATEGORY__', '__ARTICLE_TITLE__', '__ARTICLE_SUMMARY__', null, ['Articles', '/articles/'])}
-      <article class="section wrap article-content">__ARTICLE_BODY__${textLink('All articles', '/articles/')}</article>` });
+      <article class="section wrap article-content">__ARTICLE_COVER____ARTICLE_BODY__${textLink('All articles', '/articles/')}</article>` });
 }
 
 function articlePage(article) {

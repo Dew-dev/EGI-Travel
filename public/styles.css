@@ -253,6 +253,8 @@ button, summary, select { cursor: pointer; }
 .article-content h2 { font-size: clamp(2rem, 4vw, 3.25rem); margin-bottom: .5rem; }
 .article-content .text-link { margin-top: 1.6rem; }
 .article-content .button { margin-top: 1.25rem; }
+.article-cover { margin: 0 0 1.6rem; }
+.article-cover img { display: block; width: 100%; height: auto; border-radius: .25rem; }
 .published-paragraph { white-space: pre-line; overflow-wrap: anywhere; }
 .published-paragraph + .published-paragraph { margin-top: 1em; }
 

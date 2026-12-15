@@ -13,9 +13,22 @@ const dataDirectory = process.env.EGI_TRAVEL_DATA_DIR ?? '.local';
 await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
 const database = new DatabaseSync(`${dataDirectory}/inquiries.sqlite`);
 const migrations = new URL('../drizzle/', import.meta.url);
+database.exec('PRAGMA busy_timeout = 5000; CREATE TABLE IF NOT EXISTS egi_schema_migrations (filename TEXT PRIMARY KEY);');
+const hasMigration = database.prepare('SELECT 1 FROM egi_schema_migrations WHERE filename = ?');
+const recordMigration = database.prepare('INSERT INTO egi_schema_migrations (filename) VALUES (?)');
 for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
   const schema = await readFile(new URL(file, migrations), 'utf8');
-  database.exec(schema.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    if (!hasMigration.get(file)) {
+      database.exec(schema.replace('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
+      recordMigration.run(file);
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
 }
 let adminPassword = process.env.EGI_TRAVEL_ARTICLE_ADMIN_PASSWORD;
 if (!behindProxy && !adminPassword) {
