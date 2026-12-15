@@ -23,17 +23,17 @@ function inquiryResult(request, payload, status) {
     <p><a class="text-link" href="/contact/#inquiry">Back to business inquiries</a></p></main></body></html>`, options);
 }
 
-async function readInquiry(request) {
+async function readForm(request) {
   const requestType = request.headers.get('Content-Type')?.split(';')[0];
   if (!['application/json', 'application/x-www-form-urlencoded'].includes(requestType)) {
-    return { status: 415, error: 'Please use the business inquiry form.' };
+    return { status: 415, error: 'Please submit using the website form.' };
   }
 
   const chunks = [];
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
-    if (size > requestLimit) return { status: 413, error: 'The inquiry is too long. Please shorten your message.' };
+    if (size > requestLimit) return { status: 413, error: 'The form is too long. Please shorten your text.' };
     chunks.push(chunk);
   }
 
@@ -43,7 +43,7 @@ async function readInquiry(request) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid form');
     return { data };
   } catch {
-    return { status: 400, error: 'The inquiry could not be read. Please try again.' };
+    return { status: 400, error: 'The form could not be read. Please try again.' };
   }
 }
 
@@ -65,7 +65,7 @@ async function submitInquiry(request, env) {
   if (request.headers.get('Sec-Fetch-Site') === 'cross-site' || (origin && origin !== new URL(request.url).origin)) {
     return reply('Please submit the form from the EGI Travel website.', 403);
   }
-  const body = await readInquiry(request);
+  const body = await readForm(request);
   if (body.error) return reply(body.error, body.status);
   if (body.data.website) return reply('Please check your inquiry and try again.', 422);
 
@@ -104,6 +104,101 @@ async function submitInquiry(request, env) {
   return inquiryResult(request, { reference: id.slice(0, 12).toUpperCase() }, 201);
 }
 
+const adminPath = '/admin/articles/';
+const articleFields = { title: 120, category: 60, summary: 280, body: 4000 };
+const articleUrl = (id) => `/articles/${id}/`;
+const escape = (value) => String(value).replace(/[&<>"']/g, (character) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[character]);
+
+function articleResponse(html, method, status = 200, extra = {}) {
+  return new Response(method === 'HEAD' ? null : html, {
+    status,
+    headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...extra },
+  });
+}
+
+async function isArticleAdmin(request, password) {
+  const authorization = request.headers.get('Authorization') ?? '';
+  if (!authorization.startsWith('Basic ') || authorization.length > 2048) return false;
+  try {
+    const expected = new TextEncoder().encode(`admin:${password}`);
+    const provided = Uint8Array.from(atob(authorization.slice(6)), (character) => character.charCodeAt(0));
+    const [left, right] = await Promise.all([expected, provided].map((bytes) => crypto.subtle.digest('SHA-256', bytes)));
+    const comparison = new Uint8Array(right);
+    return new Uint8Array(left).reduce((difference, byte, index) => difference | (byte ^ comparison[index]), 0) === 0;
+  } catch {
+    return false;
+  }
+}
+
+function adminForm(request, { values = {}, error = '', published = '', status = 200 } = {}) {
+  const notification = error
+    ? `<p class="form-status" data-error role="alert">${escape(error)}</p>`
+    : uuid.test(published) ? `<p class="form-status" role="status">Article published. <a href="${articleUrl(published)}">View article</a></p>` : '';
+  const html = content.get(adminPath)[1]
+    .replace(/__ADMIN_(TITLE|CATEGORY|SUMMARY|BODY)__/g, (_, key) => escape(values[key.toLowerCase()] ?? ''))
+    .replace('<!-- article-admin-status -->', () => notification);
+  return articleResponse(html, request.method, status, { 'X-Robots-Tag': 'noindex' });
+}
+
+async function articleAdmin(request, env, url) {
+  const { method } = request;
+  if (typeof env.ARTICLE_ADMIN_PASSWORD !== 'string' || env.ARTICLE_ADMIN_PASSWORD.length < 24) {
+    return articleResponse('Article administration is inactive.', method, 503);
+  }
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) {
+    return articleResponse('Open the article admin over HTTPS.', method, 403);
+  }
+  if (!await isArticleAdmin(request, env.ARTICLE_ADMIN_PASSWORD)) {
+    return articleResponse('Administrator sign-in required.', method, 401, {
+      'WWW-Authenticate': 'Basic realm="EGI Travel Articles", charset="UTF-8"',
+    });
+  }
+  if (method === 'GET' || method === 'HEAD') return adminForm(request, { published: url.searchParams.get('published') ?? '' });
+  if (method !== 'POST') {
+    return articleResponse('Method not allowed.', method, 405, { Allow: 'GET, HEAD, POST' });
+  }
+  if (request.headers.get('Origin') !== url.origin) {
+    return adminForm(request, { error: 'Publish from the article admin page.', status: 403 });
+  }
+  const form = await readForm(request);
+  if (form.error) return adminForm(request, form);
+
+  const values = Object.fromEntries(Object.keys(articleFields).map((field) => [
+    field, typeof form.data[field] === 'string' ? form.data[field].trim() : '',
+  ]));
+  if (Object.entries(articleFields).some(([field, limit]) => !values[field] || values[field].length > limit)) {
+    return adminForm(request, { values, error: 'Complete all four fields and check their length.', status: 422 });
+  }
+  const id = crypto.randomUUID();
+  try {
+    await env.INQUIRIES.prepare('INSERT INTO articles (id, title, category, summary, body) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, values.title, values.category, values.summary, values.body).run();
+  } catch {
+    return adminForm(request, { values, error: 'The article could not be published. Try again.', status: 503 });
+  }
+  return new Response(null, { status: 303, headers: { ...headers, 'Cache-Control': 'no-store', Location: `${adminPath}?published=${id}` } });
+}
+
+async function publishedArticles(request, env) {
+  const { results } = await env.INQUIRIES.prepare('SELECT id, title, category, summary FROM articles ORDER BY created_at DESC, id DESC').bind().all();
+  const cards = results.map((article) => `<article class="hotel-card"><div class="card-copy">
+    <p class="card-meta">${escape(article.category)}</p><h3><a href="${articleUrl(article.id)}">${escape(article.title)}</a></h3>
+    <p>${escape(article.summary)}</p><a class="text-link" href="${articleUrl(article.id)}">Read article</a>
+    </div></article>`).join('');
+  return articleResponse(content.get('/articles/')[1].replace('<!-- published-articles -->', () => cards), request.method);
+}
+
+async function publishedArticle(request, env, id) {
+  const article = await env.INQUIRIES.prepare('SELECT title, category, summary, body FROM articles WHERE id = ?').bind(id).first();
+  if (!article) return serve(content.get('/404/'), request.method, 404);
+  const fields = { ID: id, TITLE: escape(article.title), CATEGORY: escape(article.category), SUMMARY: escape(article.summary),
+    BODY: article.body.split(/\r?\n\s*\r?\n/).map((paragraph) => `<p class="published-paragraph">${escape(paragraph)}</p>`).join('') };
+  const html = publishedArticleTemplate.replace(/__ARTICLE_(ID|TITLE|CATEGORY|SUMMARY|BODY)__/g, (_, field) => fields[field]);
+  return articleResponse(html, request.method);
+}
+
 function serve(entry, method, status = 200) {
   const [type, data, binary] = entry;
   const body = method === 'HEAD' ? null : binary ? Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0)) : data;
@@ -120,10 +215,14 @@ function serve(entry, method, status = 200) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === adminPath) return articleAdmin(request, env, url);
     if (url.pathname === '/api/inquiry' && request.method === 'POST') return submitInquiry(request, env);
     if (!['GET', 'HEAD'].includes(request.method)) {
       return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
     }
+    if (url.pathname === '/articles/') return publishedArticles(request, env);
+    const articleId = /^\/articles\/([^/]+)\/$/.exec(url.pathname)?.[1];
+    if (uuid.test(articleId ?? '')) return publishedArticle(request, env, articleId);
     if (content.has(url.pathname)) return serve(content.get(url.pathname), request.method);
     if (content.has(url.pathname + '/')) {
       url.pathname += '/';

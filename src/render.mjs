@@ -1,4 +1,5 @@
 import { site, credits, destinations, experiences, hotels, partnership, services } from './content/en.mjs';
+import { articles, contactDraft, packageExamples, proposedServices, strengths, team, testimonials, travelGallery } from './content/draft.mjs';
 
 const icons = {
   pin: '<path d="M20 10c0 5-8 10-8 10S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
@@ -23,7 +24,17 @@ const hotelPath = (hotel) => `/hotels/${hotel.id}/`;
 const experiencePath = (experience) => `/experiences/${experience.id}/`;
 const getCity = (id) => destinations.find((city) => city.id === id);
 const cityNames = (ids) => ids.map((id) => getCity(id).name).join(' & ');
-const inquiry = (type, subject) => `/contact/?${new URLSearchParams(subject ? { type, subject } : { type })}#inquiry`;
+const articlePath = (article) => `/articles/${article.id}/`;
+const whatsapp = contactDraft.whatsapp ? `https://wa.me/${contactDraft.whatsapp}` : '/contact/#whatsapp';
+const inquiry = (type, subject, departure) => {
+  const query = new URLSearchParams({ type });
+  if (subject) query.set('subject', subject);
+  if (departure) query.set('departure', departure);
+  return `/contact/?${query}#inquiry`;
+};
+const dateFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' });
+const rupiah = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
+const departureDate = (date) => `<time datetime="${date}">${dateFormat.format(new Date(date))}</time>`;
 const link = (label, href, className = '') => `<a class="${className}" href="${escape(href)}">${escape(label)}</a>`;
 const button = (label, href, tone = 'gold') => link(label, href, `button button-${tone}`);
 const textLink = (label, href) => link(label, href, 'text-link');
@@ -59,7 +70,7 @@ function header(path) {
 
 function footer() {
   const columns = [
-    ['Explore', destinations.map((city) => [city.name, cityPath(city)]).concat([['Hotel partners', '/hotels/'], ['Sample itineraries', '/experiences/']])],
+    ['Explore', destinations.map((city) => [city.name, cityPath(city)]).concat([['Our Hotels', '/hotels/'], ['Sample itineraries', '/experiences/'], ['Articles', '/articles/']])],
     ['Work with us', [['Our services', '/services/'], ['About EGI Travel', '/about/'], ['B2B partnership', '/partnership/'], ['Business inquiry', '/contact/']]],
   ];
   return `<footer class="footer"><div class="wrap">
@@ -133,12 +144,41 @@ function hotelCard(hotel) {
   </article>`;
 }
 
-function experienceCard(experience) {
-  return `<article class="hotel-card">
+function experienceCard(experience, catalog = false) {
+  const sample = packageExamples[experience.id];
+  const dates = sample?.dates ?? [];
+  return `<article class="hotel-card"${catalog ? ` data-package="${experience.id}" data-country="uzbekistan" data-destinations="${experience.cities.join(' ')}" data-departures="${dates.join(' ')}"` : ''}>
     <a class="card-photo" href="${experiencePath(experience)}" aria-label="View ${escape(experience.name)} itinerary">${image(experience.photo)}</a>
     <div class="card-copy"><p class="card-meta">${icon('clock')} ${experience.duration} <span>·</span> ${escape(cityNames(experience.cities))}</p>
-    <h3>${link(experience.name, experiencePath(experience))}</h3><p>${escape(experience.summary)}</p>${textLink('View itinerary', experiencePath(experience))}</div>
+    <h3>${link(experience.name, experiencePath(experience))}</h3><p>${escape(experience.summary)}</p>
+    ${sample ? `<div class="package-card-facts">
+      <p class="package-price"><span>Example price from</span><strong>${rupiah.format(sample.pricePerPerson)}</strong> / person</p>
+      <p>Example minimum ${sample.minimumTravelers} travelers</p>
+      ${dates.length ? `<p class="departure-label">Example departures<br>${dates.map(departureDate).join(' · ')}</p>` : ''}
+    </div>` : ''}
+    ${textLink('View package details', experiencePath(experience))}</div>
   </article>`;
+}
+
+function packageFinder(mode) {
+  const full = mode !== 'home';
+  return `<form class="package-finder${full ? ' finder-full' : ''}" action="/experiences/#packages" method="get" aria-label="Find a tour package"${mode === 'catalog' ? ' data-package-filter' : ''}>
+    ${full ? `<label>Country<span class="select-wrap"><select name="country"><option value="uzbekistan">Uzbekistan</option></select>${icon('chevron')}</span></label>` : ''}
+    <label>Destination<span class="select-wrap"><select name="city"><option value="">All destinations</option>${destinations.map((city) => `<option value="${city.id}">${city.name}</option>`).join('')}</select>${icon('chevron')}</span></label>
+    ${full ? `<label>Tour package<span class="select-wrap"><select name="package"><option value="">All packages</option>${experiences.map((experience) => `<option value="${experience.id}">${escape(experience.name)}</option>`).join('')}</select>${icon('chevron')}</span></label>` : ''}
+    <label>Departure date<input type="date" name="departure"></label>
+    <button class="button button-ink">Find packages</button>
+  </form>`;
+}
+
+function infoCards(entries) {
+  return `<div class="service-grid">${entries.map(([title, summary]) => `<article class="service-card info-card"><h3>${escape(title)}</h3><p>${escape(summary)}</p></article>`).join('')}</div>`;
+}
+
+function teamSection() {
+  return `<section class="section paper"><div class="wrap">
+    ${sectionHead('Our team', 'The people behind your trip', 'Example team roles for this draft. Staff profiles will be added once confirmed.')}
+    ${infoCards(team)}</div></section>`;
 }
 
 function serviceCards() {
@@ -173,32 +213,35 @@ function home() {
       ${label('UZBEKISTAN DESTINATION MANAGEMENT')}
       <h1>Your local partner<br> in <em>Uzbekistan.</em></h1>
       <p>Ground handling, partner hotels and tailor-made travel for agencies and tour operators in Tashkent and Samarkand.</p>
-      <div class="actions">${button('Start a B2B inquiry', '/contact/#inquiry')}${button('Explore destinations', '#destinations', 'glass')}</div>
-    </div><div class="hero-caption">${icon('pin')} Registan Square, Samarkand</div></div>
+    </div>
+    ${packageFinder('home')}
+    <div class="hero-links">${link('Start a B2B inquiry', '/contact/#inquiry')}${link('Explore destinations', '#destinations')}</div>
+    <div class="hero-caption">${icon('pin')} Registan Square, Samarkand</div></div>
     <div class="hero-accent" aria-hidden="true"></div>
   </section>
+  <section class="section paper"><div class="wrap">
+    ${sectionHead('Why choose EGI Travel', 'Support for your agency <em>on the ground.</em>', 'EGI Travel works with international agencies and tour operators to put together programs in Tashkent and Samarkand.', button('About EGI Travel', '/about/', 'outline'))}
+    ${infoCards(strengths)}
+    <div class="section-links">${textLink('Explore our hotels', '/hotels/')}${textLink('Work with EGI Travel', '/partnership/')}</div>
+  </div></section>
   <section class="section wrap" id="destinations">
     ${sectionHead('Our destinations', 'Two cities. <em>One local partner.</em>', 'From the capital to the Silk Road, build your next Uzbekistan program around the two cities we know best.')}
     <div class="city-grid">${destinations.map(cityCard).join('')}</div>
   </section>
   <section class="section paper"><div class="wrap">
-    ${sectionHead('Destination management', 'Support for your agency <em>on the ground.</em>', 'EGI Travel works with international agencies and tour operators to put together programs in Tashkent and Samarkand.', button('About EGI Travel', '/about/', 'outline'))}
-    ${serviceCards()}
+    ${sectionHead('Tours & experiences', 'Featured tour packages', 'Sample itineraries chosen for the draft portfolio.', button('Explore tour packages', '/experiences/', 'outline'))}
+    <div class="cards-grid">${experiences.map((experience) => experienceCard(experience)).join('')}</div>
   </div></section>
+  ${teamSection()}
   <section class="section wrap">
-    ${sectionHead('Hotel partners', 'Stays with <em>a sense of place.</em>', 'Compare our four partner properties, including city stays, a hotel with wellness facilities and private villas.', button('All hotel partners', '/hotels/', 'outline'))}
-    <div class="cards-grid">${[hotels[1], hotels[0], hotels[3]].map(hotelCard).join('')}</div>
+    ${sectionHead('Testimonials', 'What travelers say', 'These sample quotes show how approved guest feedback will appear.')}
+    <div class="quote-grid">${testimonials.map(([quote, caption]) => `<figure class="quote-card"><blockquote>“${escape(quote)}”</blockquote><figcaption>${escape(caption)}</figcaption></figure>`).join('')}</div>
   </section>
-  <section class="feature"><div class="feature-photo">${image(['shah-i-zinda', 'Intricate blue tilework at the Shah-i-Zinda complex'])}</div>
-    <div class="feature-copy">${label('Work with EGI Travel')}<h2>Built around<br><em>your travelers.</em></h2>
-    <p>Bring your agency brief to a local partner. We’ll discuss the right pace, accommodation and on-the-ground arrangements for your travelers.</p>
-    ${button('Explore B2B partnership', '/partnership/')}</div>
-  </section>
-  <section class="section wrap">
-    ${sectionHead('Tours & experiences', 'Ideas for your <em>next itinerary.</em>', 'Use these sample routes as a starting point for a program shaped around your clients.', button('All sample itineraries', '/experiences/', 'outline'))}
-    <div class="cards-grid">${experiences.map(experienceCard).join('')}</div>
-  </section>
-  ${invitation('Plan your next Uzbekistan program.', 'Share your destinations, dates and group size with EGI Travel.', '/contact/#inquiry', 'Request a proposal')}`;
+  <section class="section paper"><div class="wrap">
+    ${sectionHead('Travel gallery', 'A look at the journey', 'Destination photography for the draft gallery.')}
+    ${gallery(travelGallery)}
+  </div></section>
+  ${invitation('Plan your next Uzbekistan program.', 'Share your destinations, dates and group size with EGI Travel.', whatsapp, 'Consult via WhatsApp')}`;
 }
 
 function destinationPage(city) {
@@ -208,13 +251,13 @@ function destinationPage(city) {
     <section class="section paper"><div class="wrap">${sectionHead(city.name, 'In photographs', '')}${gallery(city.photos)}</div></section>
     <section class="section wrap">${sectionHead('Partner accommodation', `Where to stay in <em>${city.name}.</em>`, '')}
     <div class="cards-grid">${hotels.filter((hotel) => hotel.city === city.id).map(hotelCard).join('')}</div></section>
-    <section class="section paper"><div class="wrap">${sectionHead('Sample itineraries', `Plan time in <em>${city.name}.</em>`, '')}
-    <div class="cards-grid">${experiences.filter((experience) => experience.cities.includes(city.id)).map(experienceCard).join('')}</div></div></section>
+    <section class="section paper"><div class="wrap">${sectionHead('Tour packages', `Packages featuring <em>${city.name}</em>`, 'Explore sample packages that include this destination.', button('Search departures', `/experiences/?city=${city.id}#packages`, 'outline'))}
+    <div class="cards-grid">${experiences.filter((experience) => experience.cities.includes(city.id)).map((experience) => experienceCard(experience)).join('')}</div></div></section>
     ${invitation(`Bring your travelers to ${city.name}.`, 'Tell us about your dates, group and priorities.', inquiry('Tailor-made itinerary', city.name), 'Discuss this destination')}`;
 }
 
 function hotelDirectory() {
-  return `${intro('The accommodation portfolio', 'Hotel partners', 'Find the right stay for your clients in Tashkent and Samarkand, from a boutique hotel in the capital to private villas in the Samarkand region.')}
+  return `${intro('The accommodation portfolio', 'Our Hotels', 'Explore our partner properties in Tashkent and Samarkand, from a boutique hotel in the capital to private villas in the Samarkand region.')}
     <section class="section wrap hotel-directory" aria-label="Hotel listings">
       <div class="filter-row" hidden><label for="city-filter">Filter by destination</label><div class="select-wrap"><select id="city-filter"><option value="">All destinations</option>${destinations.map((city) => `<option value="${city.id}">${city.name}</option>`).join('')}</select>${icon('chevron')}</div></div>
       <p class="sr-only" id="filter-status" role="status"></p>
@@ -225,7 +268,7 @@ function hotelDirectory() {
 }
 
 function hotelPage(hotel) {
-  return `${intro(`${cityNames([hotel.city])} · ${hotel.category}`, hotel.name, hotel.location, hotel.photo, ['Hotel Partners', '/hotels/'])}
+  return `${intro(`${cityNames([hotel.city])} · ${hotel.category}`, hotel.name, hotel.location, hotel.photo, ['Our Hotels', '/hotels/'])}
     <section class="section wrap split"><div>${label('The property')}<h2>About the stay</h2><p class="lede">${escape(hotel.description)}</p>
     <dl class="facts">${hotel.facts.map(([value, title]) => `<div><dt>${escape(title)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl></div>
     <div class="detail-panel"><h2>Facilities &amp; features</h2><ul class="amenities">${hotel.amenities.map((item) => `<li>${escape(item)}</li>`).join('')}</ul>
@@ -235,10 +278,30 @@ function hotelPage(hotel) {
 }
 
 function experiencePage(experience) {
+  const sample = packageExamples[experience.id];
+  const sampleList = (items) => `<ul>${items.map((item) => `<li>${escape(item)}</li>`).join('')}</ul>`;
   return `${intro(`Sample itinerary · ${experience.duration}`, experience.name, experience.summary, experience.photo, ['Experiences', '/experiences/'])}
+    ${sample ? `<section class="section wrap split">
+      <div>${label('Trip overview')}<h2>At a glance</h2>
+        <dl class="package-overview"><div><dt>Route</dt><dd>${escape(cityNames(experience.cities))}</dd></div>
+        <div><dt>Duration</dt><dd>${escape(experience.duration)}</dd></div>
+        <div><dt>Example price from</dt><dd>${rupiah.format(sample.pricePerPerson)} / person</dd></div>
+        <div><dt>Example minimum</dt><dd>${sample.minimumTravelers} travelers</dd></div></dl>
+        <p class="lede">Prices, group sizes, and departures are illustrative and subject to confirmation.</p>
+      </div>
+      <div class="detail-panel"><h2>Trip highlights</h2>${sampleList(sample.highlights)}</div>
+    </section>` : ''}
     <section class="section wrap split"><div>${label(cityNames(experience.cities))}<h2>Suggested itinerary</h2>
     <p class="lede">Use this route as a starting point. We can discuss pacing, accommodation and ground arrangements once you share your dates and group requirements.</p>
     ${button('Discuss this itinerary', inquiry('Tailor-made itinerary', experience.name), 'ink')}</div>${steps(experience.days)}</section>
+    ${sample ? `<section class="section paper"><div class="wrap">
+      ${sectionHead('Package details', 'What’s included', 'Illustrative package inclusions for this draft.')}
+      <div class="split"><div class="detail-panel"><h3>Included</h3>${sampleList(sample.includes)}</div>
+      <div class="detail-panel"><h3>Excluded</h3>${sampleList(sample.excludes)}</div></div>
+    </div></section>
+    <section class="section wrap">${sectionHead('Departure schedule', 'Example departure dates', 'Choose a date to include it in your inquiry.')}
+      <ul class="departure-list">${sample.dates.map((date) => `<li>${departureDate(date)}${button('Inquire for ' + dateFormat.format(new Date(date)), inquiry('Tailor-made itinerary', experience.name, date), 'outline')}</li>`).join('')}</ul>
+    </section>` : ''}
     ${invitation('Make this route your own.', 'Share your travelers’ interests, preferred dates and pace.', inquiry('Tailor-made itinerary', experience.name), 'Request a tailored program')}`;
 }
 
@@ -265,10 +328,51 @@ function inquiryForm(defaultType = '') {
 function contact() {
   return `${intro('Business inquiries', 'Let’s plan your program.', 'Tell us what your agency needs in Tashkent and Samarkand. We welcome accommodation, ground handling and partnership requests.')}
   <section class="section wrap contact-layout"><aside class="contact-aside"><div>${label('Email EGI Travel')}
-  <a href="mailto:${site.email}">${site.email}</a></div><div>
+  <a href="mailto:${site.email}">${site.email}</a></div>
+  <div id="whatsapp">${label('WhatsApp')}${contactDraft.whatsapp ? textLink('Chat on WhatsApp', whatsapp) : '<p>Official number pending. Use email or the inquiry form in the meantime.</p>'}</div>
+  <div>${label('Office hours')}<p>${escape(contactDraft.hours || 'To be confirmed')}</p></div>
+  <div>${label('Office address')}<p>${escape(contactDraft.office || 'To be confirmed')}</p></div>
+  <div>${label('Social media')}<ul>${Object.entries(contactDraft.socials).map(([name, url]) => `<li>${url ? textLink(name, url) : `${name} · link pending`}</li>`).join('')}</ul></div><div>
   ${label('Operational coverage')}<ul>${destinations.map((city) => `<li>${textLink(city.name, cityPath(city))}</li>`).join('')}</ul></div>
   <div><h2>What to include</h2><p>Share your dates, traveler count, room preferences and any services you’d like to discuss. An outline is enough to get started.</p></div>
   </aside>${inquiryForm()}</section>`;
+}
+
+function articleCard(article) {
+  return `<article class="hotel-card">
+    <a class="card-photo" href="${articlePath(article)}" aria-label="Read ${escape(article.title)}">${image(article.photo)}</a>
+    <div class="card-copy"><p class="card-meta">Draft article · ${escape(article.category)}</p>
+    <h3>${link(article.title, articlePath(article))}</h3><p>${escape(article.summary)}</p>
+    ${textLink('Read article', articlePath(article))}</div>
+  </article>`;
+}
+
+function articleAdmin() {
+  return `${intro('Article administration', 'Add an article', 'Published articles appear immediately in the travel journal.')}
+    <section class="section wrap">
+      <!-- article-admin-status -->
+      <form class="inquiry-form article-content" action="/admin/articles/" method="post">
+        <div class="form-grid">
+          <label class="full">Title <input name="title" maxlength="120" value="__ADMIN_TITLE__" required></label>
+          <label class="full">Category <input name="category" maxlength="60" placeholder="Travel tips" value="__ADMIN_CATEGORY__" required></label>
+          <label class="full">Short summary <textarea name="summary" maxlength="280" rows="3" required>__ADMIN_SUMMARY__</textarea></label>
+          <label class="full">Article body <textarea name="body" maxlength="4000" rows="12" placeholder="Leave a blank line between paragraphs." required>__ADMIN_BODY__</textarea></label>
+        </div>
+        <button class="button button-ink" type="submit">Publish article</button>
+      </form>
+    </section>`;
+}
+
+export function articleTemplate() {
+  return page({ path: '/articles/__ARTICLE_ID__/', title: '__ARTICLE_TITLE__', description: '__ARTICLE_SUMMARY__',
+    body: `${intro('__ARTICLE_CATEGORY__', '__ARTICLE_TITLE__', '__ARTICLE_SUMMARY__', null, ['Articles', '/articles/'])}
+      <article class="section wrap article-content">__ARTICLE_BODY__${textLink('All articles', '/articles/')}</article>` });
+}
+
+function articlePage(article) {
+  return `${intro(`Draft article · ${article.category}`, article.title, article.summary, article.photo, ['Articles', '/articles/'])}
+    <article class="section wrap article-content">${article.sections.map(([heading, body]) => `<section><h2>${escape(heading)}</h2><p>${escape(body)}</p></section>`).join('')}
+    ${textLink('All articles', '/articles/')}</article>`;
 }
 
 const policies = `<section class="section wrap readable"><h2>Business inquiry information</h2>
@@ -283,14 +387,18 @@ export function renderPages() {
     { path: '/', title: 'Home', description: site.tagline, body: home() },
     { path: '/destinations/', title: 'Tashkent & Samarkand destinations', description: 'Explore Tashkent and Samarkand with EGI Travel, your B2B Uzbekistan destination management partner.',
       body: `${intro('Uzbekistan', 'Our destinations', 'Build your agency’s Uzbekistan itinerary around Tashkent and Samarkand, our two operational destinations.')}
-      <section class="section wrap"><div class="city-grid">${destinations.map(cityCard).join('')}</div></section>
+      <section class="section wrap">${sectionHead('Destination highlights', 'Featured destinations', 'Discover the capital and the Silk Road city.')}<div class="city-grid">${destinations.map(cityCard).join('')}</div></section>
+      <section class="section paper"><div class="wrap">${sectionHead('Tour packages', 'Explore our tour packages', 'Choose a country, destination, package or example departure date.')}${packageFinder('destinations')}
+      <div class="cards-grid catalog-cards">${experiences.map((experience) => experienceCard(experience)).join('')}</div></div></section>
       ${invitation('Connect the capital and the Silk Road.', 'See how both cities can fit into a single agency itinerary.', '/experiences/tashkent-and-samarkand/', 'View a sample route')}` },
     ...destinations.map((city) => ({ path: cityPath(city), title: `${city.name} destination guide`, description: city.summary, photo: city.cover, body: destinationPage(city) })),
-    { path: '/hotels/', title: 'Hotel partners in Tashkent & Samarkand', description: 'Explore EGI Travel’s four documented hotel partners in Tashkent and Samarkand.', body: hotelDirectory() },
+    { path: '/hotels/', title: 'Our Hotels in Tashkent & Samarkand', description: 'Explore EGI Travel’s four documented hotel partners in Tashkent and Samarkand.', body: hotelDirectory() },
     ...hotels.map((hotel) => ({ path: hotelPath(hotel), title: hotel.name, description: hotel.summary, photo: hotel.photo, body: hotelPage(hotel) })),
     { path: '/experiences/', title: 'Uzbekistan tours & sample itineraries', description: 'Explore suggested one-city and two-city itineraries in Tashkent and Samarkand.',
       body: `${intro('Tours & experiences', 'Start with an itinerary.', 'Explore sample routes in Tashkent and Samarkand. Each can be adapted to your travelers’ interests, pace and preferred dates.', ['registan', 'Registan Square after sunset in Samarkand'])}
-      <section class="section wrap"><div class="cards-grid">${experiences.map(experienceCard).join('')}</div></section>
+      <section class="section wrap" id="packages">${sectionHead('Tour packages', 'Find a route that fits', 'Departure dates are example dates for the draft catalog.')}${packageFinder('catalog')}
+      <p class="catalog-status" role="status" hidden></p>
+      <div class="cards-grid catalog-cards">${experiences.map((experience) => experienceCard(experience, true)).join('')}</div></section>
       ${invitation('Have a different program in mind?', 'Share a brief and tell us what would make it work for your travelers.', inquiry('Tailor-made itinerary'), 'Discuss your route')}` },
     ...experiences.map((experience) => ({ path: experiencePath(experience), title: experience.name + ' sample itinerary', description: experience.summary, photo: experience.photo, body: experiencePage(experience) })),
     { path: '/services/', title: 'Uzbekistan DMC & ground handling services', description: 'Discuss partner hotels, tailor-made itineraries and local ground handling in Tashkent and Samarkand.',
@@ -303,7 +411,13 @@ export function renderPages() {
       <section class="section wrap split"><div>${label('Our approach')}<h2>Local knowledge.<br><em>Long-term partnerships.</em></h2></div>
       <div class="readable"><p>We focus on the Uzbek capital and the Samarkand region. Our role is to connect your agency’s brief with relevant accommodation, itinerary ideas and ground handling in those destinations.</p>
       <p>Our hotel portfolio spans a boutique hotel in Tashkent and three partner stays at the Imam Al-Bukhari Complex in the Samarkand region. We work with you to establish scope and confirm arrangements around the needs of each group.</p>
-      ${textLink('Meet our hotel partners', '/hotels/')}</div></section>
+      ${textLink('Explore our hotels', '/hotels/')}</div></section>
+      <section class="section paper"><div class="wrap">${sectionHead('Our services', 'Travel services', 'Draft service list for review. Coverage and availability are subject to confirmation.')}
+      <ul class="draft-services">${proposedServices.map((service) => `<li>${escape(service)}</li>`).join('')}</ul></div></section>
+      <section class="section wrap">${sectionHead('Why EGI Travel', 'Our strengths', '')}${infoCards(strengths)}</section>
+      <section class="section paper"><div class="wrap">${sectionHead('Vision and mission', 'What we’re working toward', 'Draft statements for review.')}
+      ${infoCards([['Our vision', 'Be a trusted travel partner for meaningful journeys in Uzbekistan.'], ['Our mission', 'Help travelers and agencies plan well-paced trips through local knowledge, thoughtful itineraries and clear coordination.']])}</div></section>
+      ${teamSection()}
       ${invitation('Work with EGI Travel.', 'We welcome new agency and tour operator relationships.')}` },
     { path: '/partnership/', title: 'B2B travel trade partnership', description: 'Partner with EGI Travel for B2B ground handling, accommodation and travel programs in Tashkent and Samarkand.',
       body: `${intro('B2B partnership', 'Your partner on the ground.', site.tagline, ['shah-i-zinda', 'Blue-tiled Shah-i-Zinda architectural complex'])}
@@ -313,6 +427,11 @@ export function renderPages() {
       <section class="section paper"><div class="wrap">${sectionHead('For your agency', 'What we can work on together', '')}${serviceCards()}</div></section>
       <section class="section wrap contact-layout"><div>${label('Travel trade inquiries')}<h2>Discuss an agency partnership.</h2><p class="lede">Tell us about your business and the kinds of Uzbekistan programs you plan.</p></div>${inquiryForm('B2B partnership')}</section>` },
     { path: '/contact/', title: 'Contact & business inquiry', description: 'Send a B2B inquiry to EGI Travel for Uzbekistan accommodation, ground handling and partnership requests.', body: contact() },
+    { path: '/articles/', title: 'Travel articles & updates', description: 'Travel planning articles on seasons, entry checks and itineraries in Uzbekistan.',
+      body: `${intro('Travel journal', 'Travel articles & updates', 'Read about seasonal planning, entry checks and travel tips for Uzbekistan.')}
+      <section class="section wrap"><div class="cards-grid"><!-- published-articles -->${articles.map(articleCard).join('')}</div></section>` },
+    ...articles.map((article) => ({ path: articlePath(article), title: article.title, description: article.summary, photo: article.photo, body: articlePage(article) })),
+    { path: '/admin/articles/', title: 'Add an article', description: 'EGI Travel article administration.', body: articleAdmin(), noindex: true },
     { path: '/privacy/', title: 'Privacy information', description: 'How EGI Travel uses information submitted with a business inquiry.', body: intro('EGI Travel', 'Privacy information', 'How we handle the details you share with us.') + policies },
     { path: '/photo-credits/', title: 'Photo credits', description: 'Credits for the destination and hotel photography on the EGI Travel website.', body: intro('EGI Travel', 'Photo credits', 'Sources and licenses for the site’s photography.') + photoCredits },
     { path: '/404/', title: 'Page not found', description: 'The page you requested could not be found.', noindex: true, body: intro('EGI Travel', 'Page not found', 'This page may have moved.') + `<section class="section wrap">${button('Back to homepage', '/', 'ink')}</section>` },

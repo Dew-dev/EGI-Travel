@@ -6,9 +6,10 @@ export const site = {
   nav: [
     ['Destinations', '/destinations/'],
     ['Services', '/services/'],
-    ['Hotel Partners', '/hotels/'],
+    ['Our Hotels', '/hotels/'],
     ['Experiences', '/experiences/'],
     ['About', '/about/'],
+    ['Articles', '/articles/'],
   ],
   inquiryTypes: ['Tailor-made itinerary', 'Hotel accommodation', 'Ground handling', 'B2B partnership', 'Other inquiry'],
 };

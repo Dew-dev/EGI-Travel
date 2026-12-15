@@ -13,6 +13,12 @@ npm run preview
 
 The preview binds to `127.0.0.1:4173`. It stores test inquiries in `.local/inquiries.sqlite`. The build validates internal page links, asset references and the primary heading on every page.
 
+## Article administration
+
+Open `/admin/articles/` and sign in as `admin`. The local preview creates a password in `.local/admin-password.txt` on first start. Enter a title, category, summary, and article body, then select **Publish article** to add it to `/articles/`. Article text supports paragraphs separated by blank lines.
+
+For the VPS, set `EGI_TRAVEL_ARTICLE_ADMIN_PASSWORD` as a private container environment variable with at least 24 characters. For Sites, the equivalent Worker secret is `ARTICLE_ADMIN_PASSWORD`. Keep the app behind HTTPS for admin access. Articles use the same persistent database and volume as inquiries.
+
 ## Content
 
 The [English catalog](src/content/en.mjs) contains destinations, hotel partners, sample itineraries, services and photo credits. Add a destination with a unique ID and associate its hotels and itineraries with that ID. The generator produces the corresponding detail pages and updates the directories, city menus and sitemap. Templates are in [render.mjs](src/render.mjs). Media and font licenses are in [public](public/).

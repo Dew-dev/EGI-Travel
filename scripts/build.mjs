@@ -3,7 +3,7 @@ import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { site } from '../src/content/en.mjs';
-import { renderPages } from '../src/render.mjs';
+import { articleTemplate, renderPages } from '../src/render.mjs';
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 
@@ -52,7 +52,7 @@ for (const [, asset] of entries.get('/styles.css')[1].matchAll(/url\('\/(.*?)'\)
 
 const worker = await readFile('src/worker.mjs', 'utf8');
 const body = worker.replace("import { content, inquiryTypes } from './generated.mjs';", '');
-const output = `const content = new Map(${JSON.stringify([...entries])});\nconst inquiryTypes = ${JSON.stringify(site.inquiryTypes)};\n${body}`;
+const output = `const content = new Map(${JSON.stringify([...entries])});\nconst inquiryTypes = ${JSON.stringify(site.inquiryTypes)};\nconst publishedArticleTemplate = ${JSON.stringify(articleTemplate())};\n${body}`;
 await mkdir('dist/server', { recursive: true });
 await mkdir('dist/.openai', { recursive: true });
 await writeFile('dist/server/index.js', output);

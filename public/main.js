@@ -30,6 +30,34 @@ document.addEventListener('keydown', (event) => {
 });
 matchMedia('(max-width: 53rem)').addEventListener('change', () => setMenu(false));
 
+const packageFilter = document.querySelector('[data-package-filter]');
+if (packageFilter) {
+  const query = new URLSearchParams(location.search);
+  for (const name of ['country', 'city', 'package']) {
+    const field = packageFilter.elements.namedItem(name);
+    const value = query.get(name);
+    if ([...field.options].some((option) => option.value === value)) field.value = value;
+  }
+  const departure = packageFilter.elements.departure;
+  departure.value = query.get('departure') ?? '';
+  const country = packageFilter.elements.country.value;
+  const city = packageFilter.elements.city.value;
+  const selectedPackage = packageFilter.elements.namedItem('package').value;
+  const status = document.querySelector('.catalog-status');
+  const cards = [...document.querySelectorAll('[data-package]')];
+  for (const card of cards) {
+    const matchesCity = !city || card.dataset.destinations.split(' ').includes(city);
+    const matchesPackage = !selectedPackage || card.dataset.package === selectedPackage;
+    const matchesDate = !departure.value || card.dataset.departures.split(' ').includes(departure.value);
+    card.hidden = card.dataset.country !== country || !matchesCity || !matchesPackage || !matchesDate;
+  }
+  const matches = cards.filter((card) => !card.hidden).length;
+  status.textContent = matches
+    ? `${matches} sample ${matches === 1 ? 'package' : 'packages'} found.`
+    : 'No sample packages match those filters. Try a different date or clear the date to see more packages.';
+  status.hidden = false;
+}
+
 const filter = document.querySelector('#city-filter');
 if (filter) {
   const groups = [...document.querySelectorAll('[data-city-group]')];
@@ -95,6 +123,10 @@ if (form) {
   if ([...type.options].some((option) => option.value === selectedType)) type.value = selectedType;
   const subject = query.get('subject')?.trim().slice(0, 180);
   if (subject && !message.value) message.value = `I'm interested in ${subject}.\n\n`;
+  const requestedDeparture = query.get('departure') ?? '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(requestedDeparture) && !form.elements.dates.value) {
+    form.elements.dates.value = requestedDeparture;
+  }
   let requestId;
   let lastPayload;
 
